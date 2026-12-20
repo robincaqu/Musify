@@ -1,0 +1,39 @@
+on: workflow_dispatch
+name: Build iOS / iPadOS (unsigned IPA)
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      # Generate the Xcode project (no files that already exist are changed),
+      # then add background audio, iPad support, URL scheme and icon.
+      - name: Create iOS project
+        run: |
+          flutter create --platforms=ios --org com.gokadzev --project-name musify .
+          bash scripts/ios/configure_ios.sh
+
+      - run: flutter pub get
+
+      - name: Build
+        run: flutter build ios --release --no-codesign
+
+      # An IPA is the .app inside a Payload folder, zipped.
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry Musify-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Musify-unsigned.ipa
+          path: Musify-unsigned.ipa

@@ -184,7 +184,9 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
       );
     }
 
-    if (!isFdroidBuild) {
+    // iOS/iPadOS builds are sideloaded: the updater only knows APK and
+    // desktop downloads, so never offer one there.
+    if (!isFdroidBuild && !isIosPlatform) {
       if (shouldWeCheckUpdates.value == true) {
         if (!isUpdateChecked && kReleaseMode) {
           SchedulerBinding.instance.addPostFrameCallback((_) {
