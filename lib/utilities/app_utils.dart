@@ -23,6 +23,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/constants/app_constants.dart';
 import 'package:musify/services/settings_manager.dart';
+import 'package:musify/utilities/platform_utils.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 BorderRadius getItemBorderRadius(
@@ -143,8 +144,11 @@ AudioOnlyStreamInfo? selectAudioOnlyStreamForQuality(
 List<AudioOnlyStreamInfo> _filterCompatibleAudioOnlySources(
   List<AudioOnlyStreamInfo> sources,
 ) {
+  // AVPlayer on iOS/iPadOS cannot play WebM/Opus or Vorbis, only AAC in
+  // MP4/M4A, so anything else would load forever there.
+  final minimumScore = isIosPlatform ? 3 : 2;
   return sources
-      .where((stream) => _audioOnlyCompatibilityScore(stream) >= 2)
+      .where((stream) => _audioOnlyCompatibilityScore(stream) >= minimumScore)
       .toList();
 }
 

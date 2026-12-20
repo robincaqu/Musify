@@ -47,6 +47,8 @@ set_key LSSupportsOpeningDocumentsInPlace bool true
 $PB -c "Delete :NSAppTransportSecurity" "$PLIST" >/dev/null 2>&1 || true
 $PB -c "Add :NSAppTransportSecurity dict" "$PLIST"
 $PB -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoadsForMedia bool true" "$PLIST"
+# just_audio sends request headers through a local 127.0.0.1 proxy.
+$PB -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
 
 # Local network prompt text (local sync / proxy features).
 set_key NSLocalNetworkUsageDescription string "Musify uses the local network to sync with your other devices."
