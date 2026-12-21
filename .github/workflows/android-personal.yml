@@ -1,10 +1,17 @@
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Machine to build on'
+        type: choice
+        options: [macos-latest, ubuntu-latest]
+        default: macos-latest
 name: Build personal APK (Musify)
 
 jobs:
   build:
     name: Build personal APK
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
 
     steps:
       - uses: actions/checkout@v5
