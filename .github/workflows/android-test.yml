@@ -24,11 +24,20 @@ jobs:
       # Same checks as the project's own CI.
       - run: flutter analyze .
 
-      # Debug build type: its package id ends in .debug, so it installs
-      # beside the official Musify instead of replacing it.
-      - run: flutter build apk --debug --flavor github
+      # Release build (small and fast), but signed with the runner's debug
+      # key and given its own package id and name, so it installs beside the
+      # official Musify instead of replacing it. Changes made here only.
+      - name: Make the release build a side-by-side test app
+        run: |
+          perl -0pi -e 's/signingConfig = signingConfigs\.getByName\("release"\)/signingConfig = signingConfigs.getByName("debug")\n            applicationIdSuffix = ".test"/' android/app/build.gradle.kts
+          perl -pi -e 's/android:label="Musify"/android:label="Musify Test"/' android/app/src/main/AndroidManifest.xml
+          grep -n 'applicationIdSuffix = ".test"' android/app/build.gradle.kts
+          grep -n 'Musify Test' android/app/src/main/AndroidManifest.xml
+
+      # Only arm64 (every recent phone) to keep the APK small.
+      - run: flutter build apk --release --flavor github --split-per-abi --target-platform android-arm64
 
       - uses: actions/upload-artifact@v5
         with:
           name: Musify-test.apk
-          path: build/app/outputs/flutter-apk/app-github-debug.apk
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-github-release.apk
