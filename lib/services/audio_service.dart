@@ -1309,6 +1309,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       queue.add(mediaItems);
 
       _queueMapStream.add(List.unmodifiable(_queueList));
+      _scheduleQueueSave();
 
       if (_currentQueueIndex >= 0 && _currentQueueIndex < mediaItems.length) {
         final currentMediaItem = mediaItems[_currentQueueIndex];
@@ -1403,6 +1404,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       final previousQueueIndex = _currentQueueIndex;
       final previousMediaItem = mediaItem.valueOrNull;
       _currentQueueIndex = index;
+      _scheduleQueueSave();
 
       final currentSong = _queueList[_currentQueueIndex];
       final currentMediaItem = _getMediaItemForQueue(currentSong);
@@ -1728,6 +1730,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _queuePlayWhenReady = true;
     try {
       if (audioPlayer.audioSource == null) {
+        // Woken up cold (e.g. Play pressed on a car's Bluetooth controls
+        // while the app was not running): bring back the whole saved queue,
+        // not just the last song, so playback goes on to the next track.
+        if (_hasCurrentQueueIndex) {
+          await _playFromQueue(_currentQueueIndex);
+          return;
+        }
+        if (await _restoreSavedQueue()) return;
         final recentSong = latestResumableSong();
         if (recentSong != null) {
           await playResumableSong(recentSong);
@@ -1809,6 +1819,115 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
               song['isManuallyAdded'] == true && song['isAutoPicked'] != true,
         )
         .toList();
+  }
+
+  // Queue persistence, so a cold start can continue the same queue.
+
+  static const _savedQueueKey = 'savedQueue';
+  static const _maxSavedQueueLength = 1000;
+  Timer? _queueSaveTimer;
+
+  void _scheduleQueueSave() {
+    _queueSaveTimer?.cancel();
+    _queueSaveTimer = Timer(const Duration(seconds: 2), _saveQueue);
+  }
+
+  void _saveQueue() {
+    try {
+      final box = Hive.box('userNoBackup');
+      if (_queueList.isEmpty || !_hasCurrentQueueIndex) {
+        unawaited(box.delete(_savedQueueKey));
+        return;
+      }
+      // Keep a window around the current song for very long queues.
+      var start = 0;
+      var end = _queueList.length;
+      if (end > _maxSavedQueueLength) {
+        start = (_currentQueueIndex - 50).clamp(0, end - _maxSavedQueueLength);
+        end = start + _maxSavedQueueLength;
+      }
+      unawaited(
+        box.put(_savedQueueKey, {
+          'songs': [
+            for (final song in _queueList.sublist(start, end))
+              _storableValue(song),
+          ],
+          'index': _currentQueueIndex - start,
+          'original': shuffleNotifier.value
+              ? [
+                  for (final song in _originalQueueList.take(
+                    _maxSavedQueueLength,
+                  ))
+                    _storableValue(song),
+                ]
+              : const [],
+        }),
+      );
+    } catch (e, stackTrace) {
+      logger.log('Error saving queue', error: e, stackTrace: stackTrace);
+    }
+  }
+
+  /// Copies a value keeping only what Hive can store (no custom objects).
+  static Object? _storableValue(Object? value) {
+    if (value == null || value is String || value is num || value is bool) {
+      return value;
+    }
+    if (value is Map) {
+      return {
+        for (final entry in value.entries)
+          if (entry.key is String)
+            entry.key as String: _storableValue(entry.value),
+      };
+    }
+    if (value is Iterable) return [for (final v in value) _storableValue(v)];
+    return null;
+  }
+
+  /// Restores the queue saved by [_saveQueue] and plays its current song.
+  /// Returns false when there is nothing worth restoring.
+  Future<bool> _restoreSavedQueue() async {
+    try {
+      if (_queueList.isNotEmpty) return false;
+      final saved = Hive.box('userNoBackup').get(_savedQueueKey);
+      if (saved is! Map) return false;
+
+      List<Map<String, dynamic>> readSongs(Object? list) => [
+        if (list is List)
+          for (final song in list)
+            if (song is Map && songYtid(song) != null)
+              Map<String, dynamic>.from(song),
+      ];
+
+      final songs = readSongs(saved['songs']);
+      if (songs.length < 2) return false;
+      final savedIndex = saved['index'];
+      final index = savedIndex is int
+          ? savedIndex.clamp(0, songs.length - 1)
+          : 0;
+      final original = readSongs(saved['original']);
+
+      _queueList
+        ..clear()
+        ..addAll(songs);
+      _originalQueueList.clear();
+      _originalQueueEntriesById.clear();
+      if (shuffleNotifier.value && original.isNotEmpty) {
+        _originalQueueList.addAll(original);
+        _rebuildOriginalQueueEntryIndex();
+      }
+      _currentQueueIndex = index;
+      _currentLoadingIndex = -1;
+      _currentLoadingTransitionId = -1;
+      _resetPreloadingState();
+      _hydrateQueueEntryIds();
+      _updateQueueMediaItems();
+      await _playFromQueue(index);
+      return true;
+    } catch (e, stackTrace) {
+      logger.log('Error restoring queue', error: e, stackTrace: stackTrace);
+      return false;
+    }
   }
 
   void _resetPreloadingState() {
