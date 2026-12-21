@@ -30,12 +30,25 @@ jobs:
 
       - run: flutter analyze .
 
-      # Release build signed with the runner's key (no project keystore here),
-      # with its own package id so it never clashes with an official install.
-      - name: Use the runner's signing key and a personal package id
+      # Sign with the permanent key from the repository secrets, so new
+      # builds install over the old one. Without the secrets, fall back to the
+      # runner's temporary key. Always use a personal package id so it never
+      # clashes with an official install.
+      - name: Signing key and personal package id
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          perl -0pi -e 's/signingConfig = signingConfigs\.getByName\("release"\)/signingConfig = signingConfigs.getByName("debug")\n            applicationIdSuffix = ".robin"/' android/app/build.gradle.kts
-          grep -n 'applicationIdSuffix = ".robin"' android/app/build.gradle.kts
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            python3 -c "import os,base64;open('android/app/key.jks','wb').write(base64.b64decode(''.join(os.environ['KEYSTORE_BASE64'].split())))"
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=musify\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
+            perl -0pi -e 's/(signingConfig = signingConfigs\.getByName\("release"\))/$1\n            applicationIdSuffix = ".robin"/' android/app/build.gradle.kts
+            echo "Signing with the permanent key."
+          else
+            echo "::warning::KEYSTORE_BASE64 / KEYSTORE_PASSWORD secrets not set: signing with a temporary key."
+            perl -0pi -e 's/signingConfig = signingConfigs\.getByName\("release"\)/signingConfig = signingConfigs.getByName("debug")\n            applicationIdSuffix = ".robin"/' android/app/build.gradle.kts
+          fi
+          grep -n -B1 'applicationIdSuffix = ".robin"' android/app/build.gradle.kts
 
       # F-Droid entry point: no prompts to install the official APK, which
       # would not have this fork's fixes.
