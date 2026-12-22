@@ -4,17 +4,24 @@ on:
       runner:
         description: 'Machine to build on'
         type: choice
-        options: [macos-latest, ubuntu-latest]
-        default: macos-latest
+        options: [ubuntu-latest, macos-latest]
+        default: ubuntu-latest
 name: Build personal APK (Musify)
+
+# Publishing the release needs write access to this repository's contents.
+permissions:
+  contents: write
 
 jobs:
   build:
     name: Build personal APK
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          # Full history and tags, for the release notes.
+          fetch-depth: 0
 
       - uses: actions/setup-java@v5
         with:
@@ -32,9 +39,11 @@ jobs:
 
       # Sign with the permanent key from the repository secrets, so new
       # builds install over the old one. Without the secrets, fall back to the
-      # runner's temporary key. Always use a personal package id so it never
+      # runner's temporary key (and publish no release: it could not be
+      # installed over the app). Always use a personal package id so it never
       # clashes with an official install.
       - name: Signing key and personal package id
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -44,19 +53,55 @@ jobs:
             printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=musify\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
             perl -0pi -e 's/(signingConfig = signingConfigs\.getByName\("release"\))/$1\n            applicationIdSuffix = ".robin"/' android/app/build.gradle.kts
             echo "Signing with the permanent key."
+            echo "permanent=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::KEYSTORE_BASE64 / KEYSTORE_PASSWORD secrets not set: signing with a temporary key."
+            echo "::warning::KEYSTORE_BASE64 / KEYSTORE_PASSWORD secrets not set: signing with a temporary key, no release published."
             perl -0pi -e 's/signingConfig = signingConfigs\.getByName\("release"\)/signingConfig = signingConfigs.getByName("debug")\n            applicationIdSuffix = ".robin"/' android/app/build.gradle.kts
+            echo "permanent=false" >> "$GITHUB_OUTPUT"
           fi
           grep -n -B1 'applicationIdSuffix = ".robin"' android/app/build.gradle.kts
 
-      # F-Droid entry point: no prompts to install the official APK, which
-      # would not have this fork's fixes.
-      - run: >
-          flutter build apk --release --flavor fdroid -t lib/main_fdroid.dart
+      # fdroid flavor keeps the package id of the installed app. The normal
+      # entry point keeps the update checker, which PERSONAL_BUILD and
+      # PERSONAL_REPO point at this repository's releases. The build number
+      # only ever grows, so each build installs over the previous one.
+      - name: Build
+        run: >
+          flutter build apk --release --flavor fdroid -t lib/main.dart
           --split-per-abi --target-platform android-arm64
+          --build-number $((1000 + ${{ github.run_number }}))
+          --dart-define=PERSONAL_BUILD=${{ github.run_number }}
+          --dart-define=PERSONAL_REPO=${{ github.repository }}
+
+      - name: Name the APK
+        run: cp build/app/outputs/flutter-apk/app-arm64-v8a-fdroid-release.apk Musify.apk
 
       - uses: actions/upload-artifact@v5
         with:
           name: Musify.apk
-          path: build/app/outputs/flutter-apk/app-arm64-v8a-fdroid-release.apk
+          path: Musify.apk
+
+      # The app checks the latest release to offer updates.
+      - name: Publish release
+        if: steps.signing.outputs.permanent == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="personal-${{ github.run_number }}"
+          previous=$(git tag --list 'personal-*' --sort=-v:refname | head -1)
+          {
+            echo "Personal build ${{ github.run_number }}."
+            echo
+            if [ -n "$previous" ]; then
+              echo "Changes since ${previous#personal-}:"
+              git log --no-merges --format='- %s' "$previous..HEAD" | { grep -v '^- CI:' || true; } | head -30
+            else
+              echo "First build with automatic updates."
+            fi
+          } > notes.md
+          cat notes.md
+          gh release create "$tag" Musify.apk \
+            --target "$GITHUB_SHA" \
+            --title "Musify personal build ${{ github.run_number }}" \
+            --notes-file notes.md \
+            --latest

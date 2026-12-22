@@ -19,11 +19,13 @@
  *     please visit: https://github.com/gokadzev/Musify
  */
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/constants/version.dart';
@@ -35,6 +37,7 @@ import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/platform_utils.dart';
 import 'package:musify/utilities/url_launcher.dart';
 import 'package:musify/widgets/auto_format_text.dart';
+import 'package:path_provider/path_provider.dart';
 
 const String checkUrl =
     'https://raw.githubusercontent.com/gokadzev/Musify/update/check.json';
@@ -42,6 +45,10 @@ const String releasesUrl =
     'https://api.github.com/repos/gokadzev/Musify/releases/latest';
 
 Future<void> checkAppUpdates() async {
+  if (isPersonalBuild) {
+    await _checkPersonalUpdate();
+    return;
+  }
   try {
     final response = await http.get(Uri.parse(checkUrl));
 
@@ -72,7 +79,116 @@ Future<void> checkAppUpdates() async {
     final releasesResponse =
         json.decode(releasesRequest.body) as Map<String, dynamic>;
 
-    await showDialog(
+    await _showUpdateDialog(
+      version: latestVersion,
+      notes: releasesResponse['body']?.toString() ?? '',
+      onDownload: (context) {
+        getDownloadUrl(map).then(
+          (url) => {launchURL(Uri.parse(url)), Navigator.pop(context)},
+        );
+      },
+    );
+  } catch (e, stackTrace) {
+    logger.log('Error in checkAppUpdates', error: e, stackTrace: stackTrace);
+  }
+}
+
+// Personal builds: set at build time by the personal APK workflow, which
+// publishes each build as a GitHub release tagged personal-<number>.
+
+const int personalBuildNumber = int.fromEnvironment('PERSONAL_BUILD');
+const String personalRepo = String.fromEnvironment('PERSONAL_REPO');
+const String _personalApkName = 'Musify.apk';
+
+bool get isPersonalBuild =>
+    isAndroidPlatform && personalBuildNumber > 0 && personalRepo != '';
+
+Future<void> _checkPersonalUpdate() async {
+  try {
+    final response = await http.get(
+      Uri.parse('https://api.github.com/repos/$personalRepo/releases/latest'),
+    );
+    if (response.statusCode != 200) {
+      logger.log(
+        'Personal update check returned status code ${response.statusCode}',
+      );
+      return;
+    }
+    final release = json.decode(response.body) as Map<String, dynamic>;
+    final tag = release['tag_name']?.toString() ?? '';
+    final latest = int.tryParse(tag.replaceFirst('personal-', '')) ?? 0;
+    if (latest <= personalBuildNumber) return;
+
+    final assets = release['assets'] as List? ?? const [];
+    final apkUrl = assets
+        .whereType<Map>()
+        .where((asset) => asset['name'] == _personalApkName)
+        .map((asset) => asset['browser_download_url']?.toString())
+        .firstWhere((url) => url != null, orElse: () => null);
+    if (apkUrl == null) return;
+
+    await _showUpdateDialog(
+      version: '$appVersion (build $latest)',
+      notes: release['body']?.toString() ?? '',
+      onDownload: (context) {
+        Navigator.pop(context);
+        unawaited(_downloadAndInstall(apkUrl));
+      },
+    );
+  } catch (e, stackTrace) {
+    logger.log('Error in personal update check', error: e, stackTrace: stackTrace);
+  }
+}
+
+const _installerChannel = MethodChannel('musify/installer');
+
+/// Downloads the APK and hands it to Android's package installer. Falls back
+/// to opening the download link in the browser if anything goes wrong.
+Future<void> _downloadAndInstall(String apkUrl) async {
+  final context = NavigationManager().context;
+  var progressShown = false;
+  try {
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const PopScope(
+          canPop: false,
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      ),
+    );
+    progressShown = true;
+
+    final response = await http.get(Uri.parse(apkUrl));
+    if (response.statusCode != 200) {
+      throw HttpException('APK download returned ${response.statusCode}');
+    }
+    final dir = Directory('${(await getTemporaryDirectory()).path}/updates');
+    await dir.create(recursive: true);
+    final file = File('${dir.path}/$_personalApkName');
+    await file.writeAsBytes(response.bodyBytes, flush: true);
+
+    if (progressShown) {
+      Navigator.of(NavigationManager().context).pop();
+      progressShown = false;
+    }
+    await _installerChannel.invokeMethod<bool>('installApk', {
+      'path': file.path,
+    });
+  } catch (e, stackTrace) {
+    logger.log('Update install failed', error: e, stackTrace: stackTrace);
+    if (progressShown) Navigator.of(NavigationManager().context).pop();
+    await launchURL(Uri.parse(apkUrl));
+  }
+}
+
+Future<void> _showUpdateDialog({
+  required String version,
+  required String notes,
+  required void Function(BuildContext context) onDownload,
+}) async {
+  await showDialog(
       context: NavigationManager().context,
       builder: (BuildContext context) {
         final colorScheme = Theme.of(context).colorScheme;
@@ -114,7 +230,7 @@ Future<void> checkAppUpdates() async {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  'V$latestVersion',
+                  'V$version',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 14,
@@ -134,7 +250,7 @@ Future<void> checkAppUpdates() async {
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: SingleChildScrollView(
-                  child: AutoFormatText(text: releasesResponse['body']),
+                  child: AutoFormatText(text: notes),
                 ),
               ),
             ],
@@ -152,11 +268,7 @@ Future<void> checkAppUpdates() async {
               child: Text(context.l10n!.cancel),
             ),
             FilledButton.icon(
-              onPressed: () {
-                getDownloadUrl(map).then(
-                  (url) => {launchURL(Uri.parse(url)), Navigator.pop(context)},
-                );
-              },
+              onPressed: () => onDownload(context),
               icon: const Icon(FluentIcons.arrow_download_20_regular),
               label: Text(context.l10n!.download),
             ),
@@ -164,9 +276,6 @@ Future<void> checkAppUpdates() async {
         );
       },
     );
-  } catch (e, stackTrace) {
-    logger.log('Error in checkAppUpdates', error: e, stackTrace: stackTrace);
-  }
 }
 
 void showUpdateCheckDialog(BuildContext context) {
