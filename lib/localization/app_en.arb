@@ -156,6 +156,8 @@
   "listeningStats": "Listening stats",
   "listeningStatsCleared": "Listening stats cleared",
   "listeningStatsDescription": "Track local listening stats for monthly and yearly recaps.",
+  "officialMusicOnly": "Official music only",
+  "officialMusicOnlyDescription": "Search, recommendations and autoplay only offer official tracks: no music videos, covers or remixes uploaded by others.",
   "loading": "Loading",
   "lyrics": "Lyrics",
   "lyricsNotAvailable": "Lyrics not available",
