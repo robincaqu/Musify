@@ -156,6 +156,8 @@
   "listeningStats": "Statistiques d'écoute",
   "listeningStatsCleared": "Statistiques d'écoute effacées",
   "listeningStatsDescription": "Suivez les statistiques d'écoute locales pour obtenir des bilans mensuels et annuels.",
+  "officialMusicOnly": "Musique officielle uniquement",
+  "officialMusicOnlyDescription": "La recherche, les recommandations et la lecture automatique ne proposent que des titres officiels : pas de clips, de reprises ni de remix publiés par d’autres.",
   "loading": "Chargement",
   "lyrics": "Paroles",
   "lyricsNotAvailable": "Paroles non disponibles",
