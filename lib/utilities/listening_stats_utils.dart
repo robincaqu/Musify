@@ -57,6 +57,12 @@ bool isListeningStatsAnnualWindow(DateTime date) {
           date.day >= wrappedAnnualRecapStartDay);
 }
 
+/// The yearly Wrapped is revealed at midnight between the 24th and the 25th
+/// of December and stays available until the end of January.
+bool isWrappedRevealed(DateTime date) =>
+    date.month == DateTime.january ||
+    (date.month == DateTime.december && date.day >= 25);
+
 Map<String, dynamic> createEmptyListeningStats(
   int year, {
   String? currentMonthKey,

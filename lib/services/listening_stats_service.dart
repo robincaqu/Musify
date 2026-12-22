@@ -75,7 +75,9 @@ class ListeningStatsService {
 
   bool get isAnnualRecapAvailable {
     final now = _now();
-    if (!isListeningStatsAnnualWindow(now)) return false;
+    if (!isListeningStatsAnnualWindow(now) || !isWrappedRevealed(now)) {
+      return false;
+    }
 
     return hasDisplayableAnnualListeningStats(_readStats(now), now);
   }

@@ -184,6 +184,11 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
       );
     }
 
+    // Christmas reveal of the yearly Wrapped.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(seconds: 2), _maybeRevealWrapped);
+    });
+
     // iOS/iPadOS builds are sideloaded: the updater only knows APK and
     // desktop downloads, so never offer one there.
     if (!isFdroidBuild && !isIosPlatform) {
@@ -213,10 +218,28 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
     }
   }
 
+  /// Opens the yearly Wrapped by itself the first time the app is in front
+  /// after it is revealed (midnight between the 24th and the 25th of
+  /// December), once per year.
+  void _maybeRevealWrapped() {
+    try {
+      if (!mounted || !wrappedEnabled.value) return;
+      if (!listeningStatsService.isAnnualRecapAvailable) return;
+      final year = listeningStatsService.year;
+      final settings = Hive.box('settings');
+      if (settings.get('wrappedRevealedYear') == year) return;
+      unawaited(settings.put('wrappedRevealedYear', year));
+      unawaited(NavigationManager.router.push(NavigationManager.wrappedPath));
+    } catch (e, stackTrace) {
+      logger.log('Wrapped reveal failed', error: e, stackTrace: stackTrace);
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(LocalSyncService.instance.syncOnResume());
+      _maybeRevealWrapped();
     }
     super.didChangeAppLifecycleState(state);
     // Persist listening stats when the app leaves the foreground. This is the
