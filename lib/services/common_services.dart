@@ -29,7 +29,6 @@ import 'package:hive_ce/hive_ce.dart';
 import 'package:http/http.dart' as http;
 import 'package:musify/constants/clients.dart';
 import 'package:musify/main.dart' show logger;
-import 'package:musify/services/artist_service.dart' show ytMusicClient;
 import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/io_service.dart';
 import 'package:musify/services/local_files_service.dart';
@@ -200,25 +199,10 @@ Future<bool> _validateCachedUrl(String songId, String cachedUrl) async {
 }
 
 Future<List> fetchSongsList(String searchQuery) async {
-  if (officialMusicOnly.value) {
-    try {
-      final officialSongs = await ytMusicClient.music.searchSongs(searchQuery);
-      return officialSongs.map((song) => returnSongLayout(0, song)).toList();
-    } catch (e, stackTrace) {
-      // YouTube Music unreachable or changed: fall back to the normal search
-      // below, filtered to official tracks.
-      logger.log(
-        'Official songs search failed',
-        error: e,
-        stackTrace: stackTrace,
-      );
-    }
-  }
   try {
     // If not in cache, perform the search
     final List<Video> searchResults = await ytClient.search.search(searchQuery);
     final songsList = searchResults
-        .where((video) => !officialMusicOnly.value || isOfficialTrack(video))
         .map((video) => returnSongLayout(0, video))
         .toList();
 
@@ -698,14 +682,8 @@ Future<List<Map<String, int>>> getSkipSegments(String id) async {
   }
 }
 
-/// Official tracks are published on YouTube by the artist's auto-generated
-/// "Artist - Topic" channel (the YouTube Music catalogue). Music videos,
-/// covers and remixes uploaded by others come from other channels.
-bool isOfficialTrack(Video video) => video.author.endsWith(' - Topic');
-
 bool _looksLikeSingleSong(Video video) {
   if (video.isLive) return false;
-  if (officialMusicOnly.value && !isOfficialTrack(video)) return false;
   final duration = video.duration;
   // Unknown length: keep it, rather than drop every candidate.
   if (duration == null) return true;

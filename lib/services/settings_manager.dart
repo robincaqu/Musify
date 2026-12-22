@@ -53,12 +53,6 @@ final wrappedEnabled = ValueNotifier<bool>(
   Hive.box('settings').get('wrappedEnabled', defaultValue: true),
 );
 
-/// Only official tracks from YouTube Music (no videos, covers or remixes
-/// uploaded by users) in search, recommendations and autoplay.
-final officialMusicOnly = ValueNotifier<bool>(
-  Hive.box('settings').get('officialMusicOnly', defaultValue: true),
-);
-
 final sponsorBlockSupport = ValueNotifier<bool>(
   Hive.box('settings').get('sponsorBlockSupport', defaultValue: false),
 );
@@ -174,10 +168,6 @@ void reloadSettingsFromStorage() {
   );
   offlineMode.value = settings.get('offlineMode', defaultValue: false);
   wrappedEnabled.value = settings.get('wrappedEnabled', defaultValue: true);
-  officialMusicOnly.value = settings.get(
-    'officialMusicOnly',
-    defaultValue: true,
-  );
   sponsorBlockSupport.value = settings.get(
     'sponsorBlockSupport',
     defaultValue: false,

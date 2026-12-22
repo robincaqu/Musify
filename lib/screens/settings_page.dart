@@ -213,24 +213,6 @@ class SettingsPage extends StatelessWidget {
           },
         ),
         ValueListenableBuilder<bool>(
-          valueListenable: officialMusicOnly,
-          builder: (_, value, __) {
-            return CustomBar(
-              context.l10n!.officialMusicOnly,
-              FluentIcons.music_note_2_24_regular,
-              description: context.l10n!.officialMusicOnlyDescription,
-              trailing: Switch(
-                value: value,
-                onChanged: (value) {
-                  officialMusicOnly.value = value;
-                  addOrUpdateData<bool>('settings', 'officialMusicOnly', value);
-                  showToast(context, context.l10n!.settingChangedMsg);
-                },
-              ),
-            );
-          },
-        ),
-        ValueListenableBuilder<bool>(
           valueListenable: wrappedEnabled,
           builder: (_, value, __) {
             return CustomBar(
