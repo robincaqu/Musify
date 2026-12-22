@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older. userNoBackup holds this device's Local Sync identity
-     and pairing secrets: they must not follow a backup to another device. -->
+<!-- Android 11 and older. Only the small library (playlists, likes, history)
+     and settings boxes are backed up. Downloaded tracks, artworks and the
+     cache live in the same folder and would push the backup past Android's
+     25 MB limit, in which case nothing at all is backed up. userNoBackup
+     (Local Sync identity and pairing secrets) must not follow a backup. -->
 <full-backup-content>
-    <exclude domain="root" path="app_flutter/usernobackup.hive" />
-    <exclude domain="root" path="app_flutter/usernobackup.lock" />
+    <include domain="root" path="app_flutter/Musify/user.hive" />
+    <include domain="root" path="app_flutter/Musify/settings.hive" />
+    <!-- Before the storage migration the boxes sat one folder up. -->
+    <include domain="root" path="app_flutter/user.hive" />
+    <include domain="root" path="app_flutter/settings.hive" />
 </full-backup-content>
