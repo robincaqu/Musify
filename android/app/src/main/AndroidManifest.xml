@@ -43,6 +43,12 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:enableOnBackInvokedCallback="true">
 
+        <!-- Downloaded artwork for Android Auto, which cannot open this app's files. -->
+        <provider
+            android:name="com.gokadzev.musify.ArtworkProvider"
+            android:authorities="${applicationId}.artwork"
+            android:exported="true" />
+
         <!-- Shares a downloaded update APK with the package installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -1,6 +1,7 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:musify/services/common_services.dart';
+import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/map_utils.dart';
@@ -97,10 +98,56 @@ class AndroidAutoBrowser {
     return id == null || id.isEmpty ? null : id;
   }
 
-  List<Map> _browsablePlaylists() => [
-    ...getUserCustomPlaylists(),
-    ...getLikedPlaylistItems(),
-  ];
+  List<Map> _browsablePlaylists() {
+    final playlists = <Map>[
+      ...getUserCustomPlaylists(),
+      ...getLikedPlaylistItems(),
+    ];
+    // Downloaded playlists, so they can be found offline.
+    final known = {for (final p in playlists) _playlistIdOf(p)};
+    for (final p in offlinePlaylistService.offlinePlaylists.value) {
+      if (p is Map && known.add(_playlistIdOf(p))) playlists.add(p);
+    }
+    return playlists;
+  }
+
+  /// The songs of a downloaded playlist, as stored with its download.
+  List<Map> _downloadedSongs(String id) {
+    final list = offlinePlaylistService.getOfflinePlaylist(id)?['list'];
+    return list is List ? list.whereType<Map>().toList() : const [];
+  }
+
+  /// Android Auto runs in another app, which cannot open this app's files:
+  /// local artwork is handed over through ArtworkProvider instead
+  /// (content://<package>.artwork/<path>).
+  static final _appDataPath = RegExp(r'^/data/(?:user/\d+|data)/([^/]+)/');
+
+  Uri? _carArtUri(Uri? uri) {
+    if (uri == null || uri.scheme != 'file') return uri;
+    final path = uri.toFilePath();
+    final package = _appDataPath.firstMatch(path)?.group(1);
+    if (package == null) return null;
+    return Uri(scheme: 'content', host: '$package.artwork', path: path);
+  }
+
+  /// Cover for a playlist in Android Auto. Downloaded playlists use the
+  /// downloaded artwork of their first song, which also works offline; the
+  /// playlist's own cover is an internet address that cannot load offline.
+  Uri? _playlistArtUri(Map playlist, String id) {
+    if (offlinePlaylistService.isPlaylistDownloaded(id)) {
+      for (final song in _downloadedSongs(id)) {
+        final ytid = songYtid(song);
+        if (ytid == null) continue;
+        final path = getOfflineSongByYtid(ytid)['artworkPath']?.toString();
+        if (path != null && path.isNotEmpty) {
+          final local = _carArtUri(Uri.file(path));
+          if (local != null) return local;
+        }
+      }
+    }
+    final image = playlist['image']?.toString();
+    return image == null || image.isEmpty ? null : Uri.tryParse(image);
+  }
 
   MediaItem _systemMediaItem(
     Map<String, dynamic> song,
@@ -108,8 +155,10 @@ class AndroidAutoBrowser {
     bool? playable,
   }) {
     final artist = song['artist']?.toString().trim() ?? '';
-    return mapToMediaItem(song).copyWith(
+    final item = mapToMediaItem(song);
+    return item.copyWith(
       id: mediaId,
+      artUri: _carArtUri(item.artUri),
       playable: playable,
       displayTitle: song['title']?.toString(),
       displaySubtitle: artist.isEmpty ? 'Musify' : artist,
@@ -207,12 +256,11 @@ class AndroidAutoBrowser {
   }
 
   MediaItem _playlistMediaItem(Map playlist, String id) {
-    final image = playlist['image']?.toString();
     return MediaItem(
       id: _playlistMediaId(_playlistSource(playlist), id),
       title: playlist['title']?.toString() ?? 'Playlist',
       playable: false,
-      artUri: image == null || image.isEmpty ? null : Uri.tryParse(image),
+      artUri: _playlistArtUri(playlist, id),
       extras: const {'isBrowsable': true},
     );
   }
@@ -238,6 +286,9 @@ class AndroidAutoBrowser {
     if (inline is List && inline.isNotEmpty) {
       return inline.whereType<Map>().toList();
     }
+
+    final downloaded = _downloadedSongs(id);
+    if (downloaded.isNotEmpty) return downloaded;
 
     if (source == 'user-created' || offlineMode.value) return const [];
 
