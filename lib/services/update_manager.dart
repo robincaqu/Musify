@@ -49,6 +49,9 @@ Future<void> checkAppUpdates() async {
     await _checkPersonalUpdate();
     return;
   }
+  // A personal build on a platform without its own updater (Windows, Linux):
+  // never offer the official download, which lacks this fork's changes.
+  if (personalRepo != '') return;
   try {
     final response = await http.get(Uri.parse(checkUrl));
 

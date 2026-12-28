@@ -1,0 +1,62 @@
+on: workflow_dispatch
+name: Build personal Windows app (Musify)
+
+# Publishing the release needs write access to this repository's contents.
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build personal Windows app
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # Same Flutter version as the official desktop builds.
+      - name: Resolve Flutter version
+        shell: bash
+        run: |
+          echo "FLUTTER_VERSION=$(sed -n 's/^  flutter: \^*//p' pubspec.yaml)" >> "$GITHUB_ENV"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - run: flutter pub get
+
+      - run: flutter analyze
+
+      # PERSONAL_REPO turns off the prompts to download the official version,
+      # which would not have this fork's changes.
+      - name: Build
+        run: flutter build windows --release --dart-define=PERSONAL_REPO=${{ github.repository }}
+
+      # The official checks: the app starts (no white screen) and has its icons.
+      - name: Check Windows startup
+        run: python .github/scripts/check_desktop_startup.py build/windows/x64/runner/Release/musify.exe
+
+      - name: Check Windows icons
+        run: python .github/scripts/check_windows_icons.py build/windows/x64/runner/Release/musify.exe
+
+      - name: Archive
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Musify-windows-x64.zip
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Musify-windows-x64
+          path: Musify-windows-x64.zip
+
+      # A pre-release, so the Android app's update check (latest release) is
+      # not affected.
+      - name: Publish pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "windows-${{ github.run_number }}" Musify-windows-x64.zip \
+            --target "$GITHUB_SHA" \
+            --title "Musify personal Windows build ${{ github.run_number }}" \
+            --notes "Personal Windows build ${{ github.run_number }}. Unzip anywhere and run musify.exe." \
+            --prerelease
