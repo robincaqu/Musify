@@ -34,6 +34,7 @@ import 'package:musify/services/common_services.dart';
 import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/router_service.dart';
+import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/app_utils.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/widgets/artist_bar.dart';
@@ -318,6 +319,40 @@ class _SearchPageState extends State<SearchPage> {
     unawaited(addOrUpdateData<List>('user', 'searchHistory', updated));
   }
 
+  /// Quick switch for "Official music only", next to the search bar: filled
+  /// when only official YouTube Music tracks are searched.
+  Widget _buildOfficialMusicToggle(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: officialMusicOnly,
+      builder: (context, enabled, _) {
+        final label = context.l10n!.officialMusicOnly;
+        void toggle() {
+          final value = !enabled;
+          officialMusicOnly.value = value;
+          unawaited(
+            addOrUpdateData<bool>('settings', 'officialMusicOnly', value),
+          );
+          showToast(context, value ? '$label ✓' : '$label ✗');
+          if (_activeQuery.isNotEmpty) unawaited(_search(_activeQuery));
+        }
+
+        return enabled
+            ? IconButton.filledTonal(
+                tooltip: label,
+                isSelected: true,
+                icon: const Icon(FluentIcons.music_note_2_24_filled),
+                onPressed: toggle,
+              )
+            : IconButton(
+                tooltip: label,
+                isSelected: false,
+                icon: const Icon(FluentIcons.music_note_2_24_regular),
+                onPressed: toggle,
+              );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final primaryColor = Theme.of(context).colorScheme.primary;
@@ -329,13 +364,21 @@ class _SearchPageState extends State<SearchPage> {
         padding: commonSingleChildScrollViewPadding,
         child: Column(
           children: [
-            CustomSearchBar(
-              loadingProgressNotifier: _loading,
-              controller: _searchBar,
-              focusNode: _inputNode,
-              labelText: '${context.l10n!.search}...',
-              onChanged: _onChanged,
-              onSubmitted: (_) => _submit(),
+            Row(
+              children: [
+                Expanded(
+                  child: CustomSearchBar(
+                    loadingProgressNotifier: _loading,
+                    controller: _searchBar,
+                    focusNode: _inputNode,
+                    labelText: '${context.l10n!.search}...',
+                    onChanged: _onChanged,
+                    onSubmitted: (_) => _submit(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _buildOfficialMusicToggle(context),
+              ],
             ),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
