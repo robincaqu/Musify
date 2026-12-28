@@ -2,26 +2,28 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'Machine to build on'
+        description: 'Machine for the Android build'
         type: choice
         options: [ubuntu-latest, macos-latest]
         default: ubuntu-latest
-name: Build personal APK (Musify)
+# One build, one release: Android, Windows and Linux. The file name stays
+# android-personal.yml so the build numbers (and Android versionCodes) keep
+# growing from the earlier Android-only builds.
+name: Build personal apps (Android, Windows, Linux)
 
 # Publishing the release needs write access to this repository's contents.
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build personal APK
+  android:
+    name: Android
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    outputs:
+      permanent: ${{ steps.signing.outputs.permanent }}
 
     steps:
       - uses: actions/checkout@v5
-        with:
-          # Full history and tags, for the release notes.
-          fetch-depth: 0
 
       - uses: actions/setup-java@v5
         with:
@@ -78,29 +80,122 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: Musify.apk
+          name: android
           path: Musify.apk
 
-      # The app checks the latest release to offer updates.
-      - name: Publish release
-        if: steps.signing.outputs.permanent == 'true'
+  windows:
+    name: Windows
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # Same Flutter version as the official desktop builds.
+      - name: Resolve Flutter version
+        shell: bash
+        run: |
+          echo "FLUTTER_VERSION=$(sed -n 's/^  flutter: \^*//p' pubspec.yaml)" >> "$GITHUB_ENV"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - run: flutter pub get
+
+      # PERSONAL_REPO turns off the prompts to download the official version,
+      # which would not have this fork's changes.
+      - name: Build
+        run: flutter build windows --release --dart-define=PERSONAL_REPO=${{ github.repository }}
+
+      # The official checks: the app starts (no white screen) and has its icons.
+      - name: Check startup
+        run: python .github/scripts/check_desktop_startup.py build/windows/x64/runner/Release/musify.exe
+
+      - name: Check icons
+        run: python .github/scripts/check_windows_icons.py build/windows/x64/runner/Release/musify.exe
+
+      - name: Archive
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Musify-windows-x64.zip
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows
+          path: Musify-windows-x64.zip
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libmpv-dev xvfb
+
+      - name: Resolve Flutter version
+        run: |
+          echo "FLUTTER_VERSION=$(sed -n 's/^  flutter: \^*//p' pubspec.yaml)" >> "$GITHUB_ENV"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - run: flutter pub get
+
+      - name: Build
+        run: flutter build linux --release --dart-define=PERSONAL_REPO=${{ github.repository }}
+
+      - name: Check startup
+        run: dbus-run-session -- xvfb-run -a python .github/scripts/check_desktop_startup.py build/linux/x64/release/bundle/musify
+
+      - name: Archive
+        run: tar -czf Musify-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: linux
+          path: Musify-linux-x64.tar.gz
+
+  # One release with all three. It is the latest release, which the Android
+  # app checks to offer updates (it reads only Musify.apk from it).
+  release:
+    name: Publish release
+    needs: [android, windows, linux]
+    if: needs.android.outputs.permanent == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Full history and tags, for the release notes.
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -la dist
           tag="personal-${{ github.run_number }}"
           previous=$(git tag --list 'personal-*' --sort=-v:refname | head -1)
           {
-            echo "Personal build ${{ github.run_number }}."
+            echo "Personal build ${{ github.run_number }}: Android (Musify.apk), Windows (Musify-windows-x64.zip) and Linux (Musify-linux-x64.tar.gz)."
             echo
             if [ -n "$previous" ]; then
               echo "Changes since ${previous#personal-}:"
               git log --no-merges --format='- %s' "$previous..HEAD" | { grep -v '^- CI:' || true; } | head -30
-            else
-              echo "First build with automatic updates."
             fi
           } > notes.md
           cat notes.md
-          gh release create "$tag" Musify.apk \
+          gh release create "$tag" dist/Musify.apk dist/Musify-windows-x64.zip dist/Musify-linux-x64.tar.gz \
             --target "$GITHUB_SHA" \
             --title "Musify personal build ${{ github.run_number }}" \
             --notes-file notes.md \
