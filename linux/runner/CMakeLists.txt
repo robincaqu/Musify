@@ -23,4 +23,10 @@ add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 
+# libflutter_linux_gtk.so exports its own _Unwind_* symbols. Load libgcc_s
+# before it so those resolve to the system unwinder; otherwise LuaJIT (used by
+# libmpv's scripts) segfaults on any Lua error, crashing playback.
+target_link_options(${BINARY_NAME} PRIVATE
+  "LINKER:--push-state,--no-as-needed" "-lgcc_s" "LINKER:--pop-state")
+
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

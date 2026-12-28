@@ -71,6 +71,10 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       ),
     );
 
+    // Stream URLs are resolved by the app, so mpv's ytdl_hook is never needed.
+    // Exclude every URL so a failed stream isn't retried through yt-dlp.
+    setProperty(_player, 'script-opts', 'ytdl_hook-exclude=.');
+
     if (JustAudioMediaKit.prefetchPlaylist) {
       setProperty(_player, 'prefetch-playlist', 'yes');
     }
