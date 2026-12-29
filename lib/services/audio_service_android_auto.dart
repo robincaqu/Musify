@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:musify/services/common_services.dart';
+import 'package:musify/services/local_files_service.dart';
 import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
@@ -42,6 +43,7 @@ class AndroidAutoBrowser {
   static const _rootSearch = 'search_results';
 
   static const String _songMediaIdPrefix = 'song:';
+  static const String _playAllPrefix = 'play_all:';
   static const String _playlistMediaIdPrefix = 'playlist:';
   static const String _recentMediaIdPrefix = 'recent:';
   static const int _maxSearchResults = 30;
@@ -369,7 +371,26 @@ class AndroidAutoBrowser {
     }
   }
 
+  /// Without a connection only downloaded songs can play. Listing the others
+  /// makes taps fail and playback skip through them, so they are hidden.
+  bool get _offlineOnly => !_online || offlineMode.value;
+
+  bool _playableOffline(Map song) {
+    final ytid = song['ytid'];
+    return isLocalSongId(ytid) || isSongAlreadyOffline(ytid);
+  }
+
   Future<List<Map>> _songsForContainer(String containerId) async {
+    final songs = await _allSongsForContainer(containerId);
+    if (!_offlineOnly ||
+        containerId == _rootQueue ||
+        containerId == _rootOffline) {
+      return songs;
+    }
+    return songs.where(_playableOffline).toList();
+  }
+
+  Future<List<Map>> _allSongsForContainer(String containerId) async {
     switch (containerId) {
       case _rootQueue:
         return List<Map>.from(_host.browserQueue);
@@ -434,8 +455,29 @@ class AndroidAutoBrowser {
     }
 
     final songs = await _songsForContainer(parentMediaId);
-    if (songs.isNotEmpty) return _browsableSongs(songs, parentMediaId);
+    if (songs.isNotEmpty) {
+      final items = _browsableSongs(songs, parentMediaId);
+      // Android Auto opens a playlist when it is tapped and never plays it,
+      // so each list starts with a playable "Play all" entry.
+      if (parentMediaId == _rootQueue || parentMediaId == _rootSearch) {
+        return items;
+      }
+      return [
+        MediaItem(
+          id: '$_playAllPrefix$parentMediaId',
+          title: '▶ Play all',
+          displayTitle: '▶ Play all',
+          displaySubtitle: '${songs.length} songs',
+          playable: true,
+          extras: const {'isBrowsable': false},
+        ),
+        ...items,
+      ];
+    }
 
+    if (_offlineOnly) {
+      return _emptyCategory(parentMediaId, 'No downloaded songs here');
+    }
     final message = _emptyCategoryMessage(parentMediaId);
     return message == null ? const [] : _emptyCategory(parentMediaId, message);
   }
@@ -603,12 +645,28 @@ class AndroidAutoBrowser {
   }
 
   Future<void> prepareFromId(String mediaId) async {
+    if (mediaId.startsWith(_playAllPrefix)) return;
     final item = await mediaItemForId(mediaId);
     if (item != null) _host.publishPreparedBrowserItem(item);
   }
 
   Future<bool> playFromMediaId(String mediaId) async {
     try {
+      if (mediaId.startsWith(_playAllPrefix)) {
+        await _refreshOnline();
+        final songs = await _songsForContainer(
+          mediaId.substring(_playAllPrefix.length),
+        );
+        if (songs.isEmpty) return false;
+        await _host.playBrowserPlaylist(songs, songIndex: 0);
+        return true;
+      }
+      // A playlist itself (some Android Auto versions send it): play it all.
+      final playlist = _parsePlaylistMediaId(mediaId);
+      if (playlist != null) {
+        return playFromMediaId('$_playAllPrefix$mediaId');
+      }
+
       final parsed = _parseSongMediaId(mediaId);
       if (parsed != null &&
           await _playFromContainer(parsed.container, parsed.token)) {
