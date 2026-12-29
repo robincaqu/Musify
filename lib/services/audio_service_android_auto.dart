@@ -664,7 +664,7 @@ class AndroidAutoBrowser {
       // A playlist itself (some Android Auto versions send it): play it all.
       final playlist = _parsePlaylistMediaId(mediaId);
       if (playlist != null) {
-        return playFromMediaId('$_playAllPrefix$mediaId');
+        return await playFromMediaId('$_playAllPrefix$mediaId');
       }
 
       final parsed = _parseSongMediaId(mediaId);
