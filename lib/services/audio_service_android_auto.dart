@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:musify/services/common_services.dart';
@@ -10,6 +12,7 @@ import 'package:rxdart/rxdart.dart';
 
 abstract interface class AndroidAutoHost {
   List<Map> get browserQueue;
+  int get currentQueueIndex;
   Stream<List<MediaItem>> get browserQueueStream;
 
   Map? latestResumableSong();
@@ -43,6 +46,35 @@ class AndroidAutoBrowser {
   static const String _recentMediaIdPrefix = 'recent:';
   static const int _maxSearchResults = 30;
   static const Duration _browserFetchTimeout = Duration(seconds: 15);
+
+  /// Android Auto receives a whole list in one Binder transfer (about 1 MB at
+  /// most). A longer list fails silently and the car keeps spinning, so lists
+  /// are capped and each song carries only what Android Auto needs. Playing an
+  /// item still plays the whole playlist or queue.
+  static const int _maxBrowseItems = 150;
+  static const int _queueItemsBeforeCurrent = 10;
+
+  /// Internet artwork cannot load offline (Android Auto shows a warning
+  /// sign instead), so it is left out while there is no connection.
+  bool _online = true;
+  DateTime _onlineCheckedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<void> _refreshOnline() async {
+    final now = DateTime.now();
+    if (now.difference(_onlineCheckedAt) < const Duration(seconds: 20)) return;
+    _onlineCheckedAt = now;
+    try {
+      final socket = await Socket.connect(
+        'i.ytimg.com',
+        443,
+        timeout: const Duration(seconds: 2),
+      );
+      socket.destroy();
+      _online = true;
+    } catch (_) {
+      _online = false;
+    }
+  }
 
   String _recentMediaId(String ytid) => '$_recentMediaIdPrefix$ytid';
 
@@ -123,7 +155,11 @@ class AndroidAutoBrowser {
   static final _appDataPath = RegExp(r'^/data/(?:user/\d+|data)/([^/]+)/');
 
   Uri? _carArtUri(Uri? uri) {
-    if (uri == null || uri.scheme != 'file') return uri;
+    if (uri == null) return null;
+    if (uri.scheme == 'http' || uri.scheme == 'https') {
+      return _online ? uri : null;
+    }
+    if (uri.scheme != 'file') return uri;
     final path = uri.toFilePath();
     final package = _appDataPath.firstMatch(path)?.group(1);
     if (package == null) return null;
@@ -134,19 +170,25 @@ class AndroidAutoBrowser {
   /// downloaded artwork of their first song, which also works offline; the
   /// playlist's own cover is an internet address that cannot load offline.
   Uri? _playlistArtUri(Map playlist, String id) {
-    if (offlinePlaylistService.isPlaylistDownloaded(id)) {
-      for (final song in _downloadedSongs(id)) {
-        final ytid = songYtid(song);
-        if (ytid == null) continue;
-        final path = getOfflineSongByYtid(ytid)['artworkPath']?.toString();
-        if (path != null && path.isNotEmpty) {
-          final local = _carArtUri(Uri.file(path));
-          if (local != null) return local;
-        }
+    final inline = playlist['list'];
+    final songs = offlinePlaylistService.isPlaylistDownloaded(id)
+        ? _downloadedSongs(id)
+        : !_online && inline is List
+        ? inline.whereType<Map>().take(20).toList()
+        : const <Map>[];
+    for (final song in songs) {
+      final ytid = songYtid(song);
+      if (ytid == null) continue;
+      final path = getOfflineSongByYtid(ytid)['artworkPath']?.toString();
+      if (path != null && path.isNotEmpty) {
+        final local = _carArtUri(Uri.file(path));
+        if (local != null) return local;
       }
     }
     final image = playlist['image']?.toString();
-    return image == null || image.isEmpty ? null : Uri.tryParse(image);
+    return image == null || image.isEmpty
+        ? null
+        : _carArtUri(Uri.tryParse(image));
   }
 
   MediaItem _systemMediaItem(
@@ -156,12 +198,19 @@ class AndroidAutoBrowser {
   }) {
     final artist = song['artist']?.toString().trim() ?? '';
     final item = mapToMediaItem(song);
-    return item.copyWith(
+    // A new item rather than copyWith: copyWith cannot clear artUri, and
+    // offline the internet artwork must go (Android Auto shows a warning sign).
+    return MediaItem(
       id: mediaId,
+      title: item.title,
+      artist: item.artist,
+      album: item.album,
+      duration: item.duration,
       artUri: _carArtUri(item.artUri),
-      playable: playable,
+      playable: playable ?? item.playable,
       displayTitle: song['title']?.toString(),
       displaySubtitle: artist.isEmpty ? 'Musify' : artist,
+      extras: item.extras,
     );
   }
 
@@ -212,16 +261,28 @@ class AndroidAutoBrowser {
     final normalised = _host.normaliseResumableSong(song);
     if (normalised == null) return null;
 
-    return _systemMediaItem(
+    final item = _systemMediaItem(
       normalised,
       _songMediaId(containerId, token),
       playable: true,
     );
+    return item.copyWith(extras: {'ytid': normalised['ytid']});
   }
 
   List<MediaItem> _browsableSongs(Iterable songs, String containerId) {
+    var list = songs.whereType<Map>().toList();
+    if (list.length > _maxBrowseItems) {
+      var start = 0;
+      if (containerId == _rootQueue) {
+        start = (_host.currentQueueIndex - _queueItemsBeforeCurrent).clamp(
+          0,
+          list.length - _maxBrowseItems,
+        );
+      }
+      list = list.sublist(start, start + _maxBrowseItems);
+    }
     final items = <MediaItem>[];
-    for (final song in songs.whereType<Map>()) {
+    for (final song in list) {
       final item = _browsableSong(song, containerId);
       if (item != null) items.add(item);
     }
@@ -342,6 +403,7 @@ class AndroidAutoBrowser {
   }
 
   Future<List<MediaItem>> _buildChildren(String parentMediaId) async {
+    await _refreshOnline();
     if (parentMediaId == AudioService.recentRootId) {
       final recentSong = _host.latestResumableSong();
       final recentItem = recentSong == null
