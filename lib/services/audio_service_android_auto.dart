@@ -468,7 +468,6 @@ class AndroidAutoBrowser {
           title: '▶ Play all',
           displayTitle: '▶ Play all',
           displaySubtitle: '${songs.length} songs',
-          playable: true,
           extras: const {'isBrowsable': false},
         ),
         ...items,
