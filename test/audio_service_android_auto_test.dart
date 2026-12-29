@@ -82,6 +82,9 @@ class _FakeAndroidAutoHost implements AndroidAutoHost {
   List<Map> get browserQueue => queue;
 
   @override
+  int currentQueueIndex = 0;
+
+  @override
   Stream<List<MediaItem>> get browserQueueStream => const Stream.empty();
 
   @override
